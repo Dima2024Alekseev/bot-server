@@ -19,6 +19,8 @@ const diskPath = process.env.MONITOR_DISK_PATH || '/';
 const cpuAlertPercent = readThreshold('CPU_ALERT_PERCENT', 90);
 const memoryAlertPercent = readThreshold('MEMORY_ALERT_PERCENT', 90);
 const diskFreeAlertPercent = readThreshold('DISK_FREE_ALERT_PERCENT', 10);
+const processStartedAt = Date.now();
+const vpsControlStartupGraceMs = 30_000;
 
 if (!token) {
   throw new Error('BOT_TOKEN is not set. Copy .env.example to .env and configure it.');
@@ -640,6 +642,10 @@ onAdminCommand(/^\/actions(?:@\w+)?$/, async (message) => {
 });
 
 onAdminCommand(/^\/stopserver(?:@\w+)?$/, async (message) => {
+  if (Date.now() - processStartedAt < vpsControlStartupGraceMs) {
+    await reply(message, 'Выключение VPS временно заблокировано после запуска бота. Повторите действие через 30 секунд.');
+    return;
+  }
   try {
     await run('sudo', ['-n', 'shutdown', '-h', 'now']);
     recordAdminAction(message, 'shutdown', 'success');
@@ -651,6 +657,10 @@ onAdminCommand(/^\/stopserver(?:@\w+)?$/, async (message) => {
 });
 
 onAdminCommand(/^\/restartserver(?:@\w+)?$/, async (message) => {
+  if (Date.now() - processStartedAt < vpsControlStartupGraceMs) {
+    await reply(message, 'Перезагрузка VPS временно заблокирована после запуска бота. Повторите действие через 30 секунд.');
+    return;
+  }
   try {
     await run('sudo', ['-n', 'shutdown', '-r', 'now']);
     recordAdminAction(message, 'reboot', 'success');
