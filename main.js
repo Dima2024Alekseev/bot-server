@@ -90,7 +90,18 @@ function loadReminders() {
     if (!Array.isArray(data)) {
       throw new Error('Expected an array of reminders.');
     }
-    return data;
+    return data.filter((reminder) => {
+      if (!reminder || typeof reminder !== 'object') {
+        return false;
+      }
+      if (!reminder.id || !reminder.timestamp || !Number.isFinite(Date.parse(reminder.timestamp))) {
+        return false;
+      }
+      if (reminder.type === 'health-check') {
+        return true;
+      }
+      return typeof reminder.chatId === 'string' && typeof reminder.text === 'string';
+    });
   } catch (error) {
     if (error.code === 'ENOENT') {
       return [];
@@ -299,10 +310,10 @@ const reminderDurations = new Map([
 const menuKeyboard = {
   keyboard: [
     ['📊 Статус', '📋 Логи'],
-    ['▶️ Запустить', '🔄 Перезапустить'],
-    ['⏹ Остановить', '⏰ Напоминание'],
-    ['📈 Ресурсы', '🧾 Журнал действий'],
-    ['🗓 Мои напоминания', 'ℹ️ Помощь'],
+    ['🔄 Перезапустить', '⏹ Выключить'],
+    ['⏰ Напоминание', '📈 Ресурсы'],
+    ['🧾 Журнал действий', '🗓 Мои напоминания'],
+    ['ℹ️ Помощь'],
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -375,6 +386,18 @@ async function replyFormatted(message, markdown, keyboard = menuKeyboard) {
   await sendMarkdown(message.chat.id, markdown, { reply_markup: keyboard });
 }
 
+async function sendMarkdownToAdmins(text, options = {}) {
+  const results = await Promise.allSettled(
+    [...adminChatIds].map((chatId) => sendMarkdown(chatId, text, options)),
+  );
+  for (const [index, result] of results.entries()) {
+    if (result.status === 'rejected') {
+      console.error(`Could not deliver message to admin ${[...adminChatIds][index]}: ${result.reason.message}`);
+    }
+  }
+  return results;
+}
+
 function onAdminCommand(regex, handler) {
   commandHandlers.push({ regex, handler });
 }
@@ -418,7 +441,6 @@ bot.on('message:text', async (context) => {
   const actions = new Map([
     ['📊 Статус', '/status'],
     ['📋 Логи', '/logs'],
-    ['▶️ Запустить', '/startserver'],
     ['📈 Ресурсы', '/resources'],
     ['🧾 Журнал действий', '/actions'],
     ['🗓 Мои напоминания', '/reminders'],
@@ -442,10 +464,10 @@ bot.on('message:text', async (context) => {
       const snapshot = await getHealthSnapshot();
       const timestamp = new Date(Date.now() + durationMs).toISOString();
       const ownMonitors = reminders.filter(
-        (reminder) => reminder.type === 'health-check' && reminder.chatId === chatId,
+        (reminder) => reminder.type === 'health-check',
       );
       reminders = reminders.filter(
-        (reminder) => !(reminder.type === 'health-check' && reminder.chatId === chatId),
+        (reminder) => reminder.type !== 'health-check',
       );
 
       const monitor = {
@@ -463,8 +485,7 @@ bot.on('message:text', async (context) => {
       saveReminders();
       if (snapshot.issues.length > 0) {
         try {
-          await sendMarkdown(
-            chatId,
+          await sendMarkdownToAdmins(
             `*🚨 Срочное уведомление*\n\n${escapeMarkdownV2WithinLimit(snapshot.issues.map((issue) => issue.message).join('\n\n'))}`,
           );
           for (const issue of snapshot.issues) {
@@ -481,7 +502,7 @@ bot.on('message:text', async (context) => {
 
       await reply(
         message,
-        `Наблюдение включено на ${message.text}. Каждые 30 секунд проверяю PM2, логи и ресурсы${healthCheckUrl ? ', а также доступность приложения' : ''}. Уведомления и итог придут только вам.${ownMonitors.length ? '\nВаше предыдущее наблюдение заменено.' : ''}`,
+        `Наблюдение включено на ${message.text}. Каждые 30 секунд проверяю PM2, логи и ресурсы${healthCheckUrl ? ', а также доступность приложения' : ''}. Уведомления и итог придут обоим администраторам.${ownMonitors.length ? '\nПредыдущее общее наблюдение заменено.' : ''}`,
       );
     } catch (error) {
       console.error(`Could not start health monitoring for ${chatId}: ${error.message}`);
@@ -497,14 +518,14 @@ bot.on('message:text', async (context) => {
 
   const confirmations = new Map([
     ['🔄 Перезапустить', { command: 'restartserver', confirmText: '✅ Да, перезапустить' }],
-    ['⏹ Остановить', { command: 'stopserver', confirmText: '✅ Да, остановить' }],
+    ['⏹ Выключить', { command: 'stopserver', confirmText: '✅ Да, выключить' }],
   ]);
   const confirmation = confirmations.get(message.text);
   if (confirmation) {
     pendingConfirmations.set(chatId, { ...confirmation, expiresAt: Date.now() + 60_000 });
     await reply(
       message,
-      `Подтвердите действие с сервером «${processName}» в течение минуты:`,
+      'Подтвердите действие с VPS в течение минуты:',
       {
         keyboard: [[confirmation.confirmText], [cancelConfirmationText]],
         resize_keyboard: true,
@@ -529,14 +550,13 @@ onAdminCommand(/^\/(?:start|help)(?:@\w+)?$/, async (message) => {
       `📈 ${escapeMarkdownV2('/resources')} — CPU, RAM и диск`,
       `🧾 ${escapeMarkdownV2('/actions')} — журнал действий`,
       '',
-      '*Управление*',
-      `▶️ ${escapeMarkdownV2('/startserver')} — запуск`,
-      `⏹ ${escapeMarkdownV2('/stopserver')} — остановка`,
-      `🔄 ${escapeMarkdownV2('/restartserver')} — перезапуск`,
+      '*Управление VPS*',
+      `⏹ ${escapeMarkdownV2('/stopserver')} — выключить сервер`,
+      `🔄 ${escapeMarkdownV2('/restartserver')} — перезагрузить сервер`,
       '',
       '*Наблюдение*',
       'Нажмите «⏰ Напоминание» и выберите интервал\\.',
-      'Проверка выполняется каждые 30 секунд\\. Уведомления приходят только включившему наблюдение администратору\\.',
+      'Проверка выполняется каждые 30 секунд\\. Уведомления приходят обоим администраторам\\.',
       '',
       `🗓 ${escapeMarkdownV2('/reminders')} — мои наблюдения`,
       `❌ ${escapeMarkdownV2('/cancelreminder')} ID — отменить наблюдение`,
@@ -619,25 +639,36 @@ onAdminCommand(/^\/actions(?:@\w+)?$/, async (message) => {
   );
 });
 
-for (const [command, action, verb] of [
-  ['startserver', 'restart', 'запущен'],
-  ['stopserver', 'stop', 'остановлен'],
-  ['restartserver', 'restart', 'перезапущен'],
-]) {
-  onAdminCommand(new RegExp(`^\\/${command}(?:@\\w+)?$`), async (message) => {
-    try {
-      await run('pm2', [action, processName]);
-      recordAdminAction(message, action, 'success');
-    } catch (error) {
-      recordAdminAction(message, action, 'failure', error.message);
-      throw error;
-    }
-    await reply(message, `Команда выполнена: процесс ${processName} ${verb}.`);
-  });
-}
+onAdminCommand(/^\/stopserver(?:@\w+)?$/, async (message) => {
+  try {
+    await run('sudo', ['-n', 'shutdown', '-h', 'now']);
+    recordAdminAction(message, 'shutdown', 'success');
+  } catch (error) {
+    recordAdminAction(message, 'shutdown', 'failure', error.message);
+    throw error;
+  }
+  await reply(message, 'Команда выключения VPS отправлена. Сервер отключится в ближайшее время.');
+});
+
+onAdminCommand(/^\/restartserver(?:@\w+)?$/, async (message) => {
+  try {
+    await run('sudo', ['-n', 'shutdown', '-r', 'now']);
+    recordAdminAction(message, 'reboot', 'success');
+  } catch (error) {
+    recordAdminAction(message, 'reboot', 'failure', error.message);
+    throw error;
+  }
+  await reply(message, 'Команда перезагрузки VPS отправлена. Бот будет недоступен на время запуска сервера.');
+});
+
+onAdminCommand(/^\/startserver(?:@\w+)?$/, async (message) => {
+  await reply(message, 'Запуск VPS через этот бот невозможен: при выключенном сервере бот не работает.');
+});
 
 onAdminCommand(/^\/reminders(?:@\w+)?$/, async (message) => {
-  const ownReminders = reminders.filter((reminder) => reminder.chatId === String(message.chat.id));
+  const ownReminders = reminders.filter((reminder) =>
+    reminder.type === 'health-check' || reminder.chatId === String(message.chat.id)
+  );
   if (ownReminders.length === 0) {
     await reply(message, 'У вас нет запланированных напоминаний.');
     return;
@@ -657,8 +688,9 @@ onAdminCommand(/^\/reminders(?:@\w+)?$/, async (message) => {
 });
 
 onAdminCommand(/^\/cancelreminder(?:@\w+)?\s+([a-f0-9-]+)$/i, async (message, match) => {
-  const index = reminders.findIndex(
-    (reminder) => reminder.id === match[1] && reminder.chatId === String(message.chat.id),
+  const index = reminders.findIndex((reminder) =>
+    reminder.id === match[1]
+    && (reminder.type === 'health-check' || reminder.chatId === String(message.chat.id)),
   );
   if (index === -1) {
     await reply(message, 'Напоминание не найдено.');
@@ -743,17 +775,11 @@ async function deliverDueReminders() {
       }
 
       if (newAlerts.length > 0 || recoveries.length > 0) {
-        try {
-          await sendMarkdown(
-            monitor.chatId,
-            `*🚨 Мониторинг сервера*\n\n${escapeMarkdownV2WithinLimit(
-              [...newAlerts.map((issue) => `⚠️ ${issue}`), ...recoveries].join('\n\n'),
-            )}`,
-          );
-        } catch (error) {
-          console.error(`Could not deliver health alert to ${monitor.chatId}: ${error.message}`);
-          continue;
-        }
+        await sendMarkdownToAdmins(
+          `*🚨 Мониторинг сервера*\n\n${escapeMarkdownV2WithinLimit(
+            [...newAlerts.map((issue) => `⚠️ ${issue}`), ...recoveries].join('\n\n'),
+          )}`,
+        );
       }
 
       monitor.activeIssues = activeIssues;
@@ -786,12 +812,15 @@ async function deliverDueReminders() {
           }
         }
 
-        try {
-          await sendMarkdown(monitor.chatId, report);
+        const reportResults = await sendMarkdownToAdmins(report);
+        const deliveredToAll = reportResults.every((result) => result.status === 'fulfilled');
+        if (deliveredToAll) {
           reminders = reminders.filter((reminder) => reminder.id !== monitor.id);
           saveReminders();
-        } catch (error) {
-          console.error(`Could not deliver health report to ${monitor.chatId}: ${error.message}`);
+        } else {
+          monitor.reportRetryCount = (monitor.reportRetryCount || 0) + 1;
+          monitor.timestamp = new Date(Date.now() + 30_000).toISOString();
+          saveReminders();
         }
       }
     }
@@ -815,6 +844,7 @@ async function deliverDueReminders() {
   }
 }
 
+deliverDueReminders().catch((error) => console.error(`Initial reminder check failed: ${error.message}`));
 setInterval(deliverDueReminders, 30000);
 bot.catch((error) => console.error(`Telegram bot error: ${error.message}`));
 bot.api.setMyCommands([
@@ -822,9 +852,8 @@ bot.api.setMyCommands([
   { command: 'logs', description: 'Последние строки логов' },
   { command: 'resources', description: 'Метрики CPU, RAM и диска' },
   { command: 'actions', description: 'Журнал действий администраторов' },
-  { command: 'startserver', description: 'Запустить процесс' },
-  { command: 'stopserver', description: 'Остановить процесс' },
-  { command: 'restartserver', description: 'Перезапустить процесс' },
+  { command: 'stopserver', description: 'Выключить VPS' },
+  { command: 'restartserver', description: 'Перезагрузить VPS' },
   { command: 'reminders', description: 'Список напоминаний' },
   { command: 'cancelreminder', description: 'Отменить напоминание' },
 ]).catch((error) => console.error(`Could not register bot commands: ${error.message}`));
