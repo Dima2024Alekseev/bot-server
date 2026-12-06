@@ -844,7 +844,6 @@ async function deliverDueReminders() {
   }
 }
 
-deliverDueReminders().catch((error) => console.error(`Initial reminder check failed: ${error.message}`));
 setInterval(deliverDueReminders, 30000);
 bot.catch((error) => console.error(`Telegram bot error: ${error.message}`));
 bot.api.setMyCommands([
