@@ -519,8 +519,8 @@ bot.on('message:text', async (context) => {
   }
 
   const confirmations = new Map([
-    ['🔄 Перезапустить', { command: 'restartserver', confirmText: '✅ Да, перезапустить' }],
-    ['⏹ Выключить', { command: 'stopserver', confirmText: '✅ Да, выключить' }],
+    ['🔄 Перезапустить', { command: 'confirmrestartserver', confirmText: '✅ Да, перезапустить' }],
+    ['⏹ Выключить', { command: 'confirmstopserver', confirmText: '✅ Да, выключить' }],
   ]);
   const confirmation = confirmations.get(message.text);
   if (confirmation) {
@@ -642,6 +642,24 @@ onAdminCommand(/^\/actions(?:@\w+)?$/, async (message) => {
 });
 
 onAdminCommand(/^\/stopserver(?:@\w+)?$/, async (message) => {
+  const chatId = String(message.chat.id);
+  pendingConfirmations.set(chatId, {
+    command: 'confirmstopserver',
+    confirmText: '✅ Да, выключить',
+    expiresAt: Date.now() + 60_000,
+  });
+  await reply(
+    message,
+    'Подтвердите выключение VPS в течение минуты:',
+    {
+      keyboard: [['✅ Да, выключить'], [cancelConfirmationText]],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    },
+  );
+});
+
+onAdminCommand(/^\/confirmstopserver(?:@\w+)?$/, async (message) => {
   if (Date.now() - processStartedAt < vpsControlStartupGraceMs) {
     await reply(message, 'Выключение VPS временно заблокировано после запуска бота. Повторите действие через 30 секунд.');
     return;
@@ -657,6 +675,24 @@ onAdminCommand(/^\/stopserver(?:@\w+)?$/, async (message) => {
 });
 
 onAdminCommand(/^\/restartserver(?:@\w+)?$/, async (message) => {
+  const chatId = String(message.chat.id);
+  pendingConfirmations.set(chatId, {
+    command: 'confirmrestartserver',
+    confirmText: '✅ Да, перезапустить',
+    expiresAt: Date.now() + 60_000,
+  });
+  await reply(
+    message,
+    'Подтвердите перезагрузку VPS в течение минуты:',
+    {
+      keyboard: [['✅ Да, перезапустить'], [cancelConfirmationText]],
+      resize_keyboard: true,
+      one_time_keyboard: true,
+    },
+  );
+});
+
+onAdminCommand(/^\/confirmrestartserver(?:@\w+)?$/, async (message) => {
   if (Date.now() - processStartedAt < vpsControlStartupGraceMs) {
     await reply(message, 'Перезагрузка VPS временно заблокирована после запуска бота. Повторите действие через 30 секунд.');
     return;
