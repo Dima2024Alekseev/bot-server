@@ -636,7 +636,7 @@ onAdminCommand(/^\/actions(?:@\w+)?$/, async (message) => {
     `*🧾 Последние действия администраторов*\n\n${fitMarkdownLines(entries.map((entry) => {
       const username = entry.username ? `@${entry.username}` : entry.chatId;
       const detail = entry.detail ? ` — ${entry.detail}` : '';
-      return `• *${escapeMarkdownV2(entry.timestamp)}* | ${escapeMarkdownV2(username)} | ${escapeMarkdownV2(entry.action)} | ${escapeMarkdownV2(entry.result)}${escapeMarkdownV2(detail)}`;
+      return `• *${escapeMarkdownV2(entry.timestamp)}* \| ${escapeMarkdownV2(username)} \| ${escapeMarkdownV2(entry.action)} \| ${escapeMarkdownV2(entry.result)}${escapeMarkdownV2(detail)}`;
     }))}`,
   );
 });
